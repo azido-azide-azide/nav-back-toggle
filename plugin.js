@@ -26,7 +26,7 @@
  * The watcher hot-loads it; fallback is Ctrl+K -> "Reload desktop plugins".
  */
 
-import { host, notify } from '@hermes/plugin-sdk'
+import { host } from '@hermes/plugin-sdk'
 
 const BOARD_PATH = '/kanban'
 
@@ -116,6 +116,6 @@ export default {
       document.removeEventListener('click', onToggleClick, true)
     })
 
-    notify({ kind: 'info', message: 'Kanban row now toggles back to your last chat.' })
+    host.notify({ kind: 'info', message: 'Kanban row now toggles back to your last chat.' })
   }
 }
