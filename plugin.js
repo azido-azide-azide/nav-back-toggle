@@ -9,9 +9,11 @@
  * phase, before the React bubble handler) and navigates back to the chat you
  * were on — the FOCUSED session tab when one exists (data-tree-tab=
  * "session-tile:<id>" with aria-selected, which never touches the route).
- * That case re-activates by CLICKING the still-mounted tab (instant, no
- * remount); only sessions with no open tab take a route navigation to the
- * last chat route. Any other row click passes through stock (opens
+ * That case is restored through host.openSession (core's own sidebar-row
+ * door: fronts the existing tile in place, never drops it); sessions with no
+ * open tab fall back to a route navigation to the last chat route. NEVER
+ * route-navigate to a tiled session id - core's resume path then closes the
+ * redundant tile ("either main OR a tile"). Any other row click passes through stock (opens
  * its page); clicks elsewhere record where you were.
  *
  * The "New session" row is deliberately untouched — it is an action, not a
@@ -196,30 +198,7 @@ function focusedTileId() {
   return null
 }
 
-// The tab element hosting a stored session (activated or not), or null.
-function tileTabElement(storedId) {
-  for (const tab of document.querySelectorAll('[data-tree-tab^="session-tile:"]')) {
-    if (String(tab.getAttribute('data-tree-tab') || '').replace(/^session-tile:/, '') === storedId) {
-      return tab
-    }
-  }
 
-  return null
-}
-
-// Faithful mouse gesture (pointer+mouse, bubbling, main button) so core's own
-// handlers (activateTab: front the mounted pane - no remount, no route load)
-// run exactly as on a real click.
-function clickElement(el) {
-  const Base = typeof window.PointerEvent === 'function' ? window.PointerEvent : window.MouseEvent
-  const opts = { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 1 }
-
-  el.dispatchEvent(new Base('pointerdown', { ...opts, pointerId: 1, pointerType: 'mouse', isPrimary: true }))
-  el.dispatchEvent(new window.MouseEvent('mousedown', opts))
-  el.dispatchEvent(new Base('pointerup', { ...opts, pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 0 }))
-  el.dispatchEvent(new window.MouseEvent('mouseup', { ...opts, buttons: 0 }))
-  el.dispatchEvent(new window.MouseEvent('click', opts))
-}
 
 export default {
   id: 'nav-back-toggle',
@@ -324,22 +303,27 @@ export default {
       event.preventDefault()
       event.stopPropagation()
 
-      // Most recently focused tab wins. If its pane is still mounted (the
-      // usual case), click its tab instead of navigating: core fronts the
-      // live pane with zero remount / rehydration - the same fast gesture a
-      // manual tab click is. Only a session with no open tab takes the route.
-      if (lastFocusedTileId) {
-        const tab = tileTabElement(lastFocusedTileId)
+      // Most recently focused session tab wins, restored through core's OWN
+      // open door (host.openSession = the sidebar-row path): if the session
+      // is still an open tile it is fronted in place (instant, no route
+      // change, tile preserved); otherwise it loads into main. A raw route
+      // navigation to a tiled session id would make core drop that tile
+      // ("a session is either main OR a tile"), which is exactly the
+      // vanished-tab bug this replaces.
+      if (lastFocusedTileId && typeof host.openSession === 'function') {
+        try {
+          const p = host.openSession(lastFocusedTileId)
 
-        if (tab) {
-          clickElement(tab)
+          if (p && typeof p.catch === 'function') {
+            // Door failed (dead profile etc.): fall back to the remembered
+            // chat route rather than the tile id (id-routing could drop a tile).
+            p.catch(() => host.navigate(lastChatRoute || '/'))
+          }
 
           return
+        } catch {
+          // fall through to the route fallback below
         }
-
-        host.navigate('/' + encodeURIComponent(lastFocusedTileId))
-
-        return
       }
 
       host.navigate(lastChatRoute || '/')
