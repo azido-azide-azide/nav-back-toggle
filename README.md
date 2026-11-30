@@ -13,13 +13,15 @@ The plugin SDK contributes sidebar nav rows as a bare path — core always
 navigates *to* the route, so a re-click while already on the page does
 nothing, and there is no official hook to override the row's click. This
 plugin intercepts the click in the capture phase (before core's React
-handler), only on buttons carrying core's `data-tour="sidebar-nav-*"` nav-row
-label nodes. A row's target page is resolved from a built-in route map plus
-the `/ + id` convention page plugins use (with the kanban plugin's known
-`nav -> /kanban` deviation). The toggle fires **only** when the row's own page
-is the page on screen — so an unrecognized label, id, or DOM change makes the
-plugin a silent no-op and the row reverts to stock behavior. It can never
-mis-navigate on a guess.
+handler). Rows are matched two ways: core's durable `data-tour="sidebar-nav-*"`
+nav-row handles, falling back to the row's localized label text (en/de/fr/ja/zh)
+on builds without handles. A row's target page is resolved from a built-in
+route map plus the `/ + id` convention page plugins use (with the kanban
+plugin's known `nav -> /kanban` deviation). The Kanban statusbar count pill
+toggles the same way. The toggle fires **only** when the row's own page is the
+page on screen — so an unrecognized label, id, or DOM change makes the plugin a
+silent no-op and the row reverts to stock behavior. It can never mis-navigate
+on a guess.
 
 ## Install (no build step)
 
@@ -42,7 +44,7 @@ armed. Uninstall: delete the folder (or Uninstall on the Plugins page).
 
 ## Tested
 
-12 jsdom tests: each page row toggles back on its own page; rows for other
+14 jsdom tests (incl. label-text fallback rows and the statusbar pill): each page row toggles back on its own page; rows for other
 pages and all off-page clicks pass through untouched; New session never
 intercepted; unknown contributed rows behave safely both when their page is
 open and closed; board→chat→board round trips; overlay routes (Settings,

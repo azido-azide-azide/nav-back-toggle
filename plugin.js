@@ -1,11 +1,12 @@
 /**
- * nav-back-toggle — make the sidebar nav rows toggles.
+ * nav-back-toggle — make the sidebar nav rows (and the Kanban statusbar pill)
+ * toggles.
  *
- * Core behavior: a nav row (Capabilities, Messaging, Artifacts, Scheduled
- * jobs, and contributed page rows like Kanban) always navigates TO its page;
- * a re-click while that page is open just re-reveals it (route unchanged,
- * nothing happens). This plugin intercepts that click (capture phase, before
- * the React bubble handler) and:
+ * Core behavior: a nav row (Kanban, Capabilities, Messaging, Artifacts,
+ * Scheduled jobs, Settings, and contributed page rows) always navigates TO
+ * its page; a re-click while that page is open just re-reveals it (route
+ * unchanged, nothing happens). This plugin intercepts that click (capture
+ * phase, before the React bubble handler) and:
  *
  *   - the row's page is the open page -> navigates back to the chat route you
  *     last had open (the "previous window"); with no recorded chat it lands
@@ -14,18 +15,16 @@
  *     page as usual); clicks elsewhere record the chat route you are on.
  *
  * The "New session" row is deliberately untouched — it is an action, not a
- * page.
+ * page. The Kanban statusbar pill toggles the same way while the board is up.
  *
  * The SDK has NO contribution hook for sidebar nav rows (SidebarNavContribution
  * is path-only; contribution areas are add-only), so this is a DOM
  * post-processing pass in the shared window realm — the same door the
- * clean-model-labels plugin uses. Guards: it only acts on a <button>
- * containing a nav-row label node ([data-tour^="sidebar-nav-"]); the row's
- * target page is the built-in route for known ids, else "/" + the row id
- * (which is exactly how page plugins name their nav rows, e.g. kanban's
- * "nav" row at /kanban). The toggle fires ONLY when that target equals the
- * current page, so an unrecognized row/route convention degrades to stock
- * behavior, never to a wrong navigation.
+ * clean-model-labels plugin uses. Row matching is dual: the durable
+ * [data-tour="sidebar-nav-<id>"] handle (core since 2026-08) OR the row's
+ * localized label text; the toggle fires ONLY when the matched row's target
+ * page equals the current route, so an unrecognized convention degrades to
+ * stock behavior, never to a wrong navigation.
  *
  * Install: place this file at
  *   <app machine>/.hermes/desktop-plugins/nav-back-toggle/plugin.js
@@ -41,13 +40,44 @@ const BUILTIN_ROUTES = {
   messaging: '/messaging',
   artifacts: '/artifacts',
   cron: '/cron',
-  agents: '/agents'
+  agents: '/agents',
+  settings: '/settings'
 }
 
 // Contributed page rows that deviate from the "/" + id convention (observed
 // in-repo). Unknown conventions degrade to stock behavior, never a wrong nav.
 const CONTRIBUTED_ROUTES = {
   nav: '/kanban' // the kanban plugin's row: { id: 'nav', path: '/kanban' }
+}
+
+// Localized sidebar labels -> the row id core gives that nav item (src/i18n
+// sidebar.nav tables + the kanban plugin's i18n nav label). Label matching is
+// the fallback when a build carries no data-tour handle.
+const LABELS = {
+  kanban: 'nav',
+  かんばん: 'nav',
+  看板: 'nav',
+  capabilities: 'capabilities',
+  fähigkeiten: 'capabilities',
+  capacités: 'capabilities',
+  スキルとツール: 'capabilities',
+  技能与工具: 'capabilities',
+  messaging: 'messaging',
+  メッセージング: 'messaging',
+  消息平台: 'messaging',
+  artifacts: 'artifacts',
+  artefakte: 'artifacts',
+  artefacts: 'artifacts',
+  アーティファクト: 'artifacts',
+  产物: 'artifacts',
+  scheduledjobs: 'cron',
+  geplantejobs: 'cron',
+  tâchesplanifiées: 'cron',
+  スケジュール済みジョブ: 'cron',
+  定时任务: 'cron',
+  settings: 'settings',
+  einstellungen: 'settings',
+  paramètres: 'settings'
 }
 
 // Every full-page/overlay route that is never "the previous chat window"
@@ -75,15 +105,42 @@ function currentPathname() {
   return path.startsWith('/') ? path : '/' + path
 }
 
+function normalize(text) {
+  return String(text || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s\u00A0-]+/g, '')
+}
+
+function tourRowId(labelNode) {
+  const id = String(labelNode.getAttribute('data-tour') || '').replace(/^sidebar-nav-/, '')
+
+  if (!id) {
+    return null
+  }
+
+  // Tolerate a namespaced contribution id (`plugin:row` -> `row`).
+  const seg = id.split(':')
+
+  return seg[seg.length - 1] || null
+}
+
 // If the <button> is a sidebar nav row, its row id; else null.
 function navRowId(button) {
   const labelNode = button.querySelector('[data-tour^="sidebar-nav-"]')
 
-  if (!labelNode) {
-    return null
+  if (labelNode) {
+    const id = tourRowId(labelNode)
+
+    if (id) {
+      return id
+    }
   }
 
-  return String(labelNode.getAttribute('data-tour') || '').replace(/^sidebar-nav-/, '') || null
+  // No handle in this build: identify built-in rows by their label text.
+  const text = normalize((labelNode || button).textContent)
+
+  return LABELS[text] || null
 }
 
 // The page a nav row opens, or null when we do not know / it is an action
@@ -105,22 +162,41 @@ function rowTargetPath(id) {
   return '/' + id
 }
 
+// The kanban plugin's statusbar pill (KanbanCount): a <button> with the
+// `tabular-nums` count styling, a codicon glyph (<i class="codicon-*">) and a
+// digits-only <span>. No label node, no text besides the number.
+function isKanbanPill(button) {
+  if (button.querySelector('[data-tour]') || button.querySelector('span[data-tip-arrow-only]')) {
+    return false
+  }
+
+  const spans = button.querySelectorAll('span')
+  const icon = button.querySelectorAll('svg').length + button.querySelectorAll('i[class*="codicon-"]').length
+
+  return (
+    /\btabular-nums\b/.test(String(button.className || '')) &&
+    icon === 1 &&
+    spans.length === 1 &&
+    /^\d+$/.test(String(spans[0].textContent || '').trim())
+  )
+}
+
 export default {
   id: 'nav-back-toggle',
   name: 'Nav Back Toggle',
-  description: 'Clicking an open page in the sidebar (Kanban, Capabilities, Messaging, Artifacts, Scheduled jobs) returns you to your last chat tab.',
+  description: 'Clicking an open page in the sidebar (Kanban, Capabilities, Messaging, Artifacts, Scheduled jobs, Settings) returns you to your last chat tab.',
   register(ctx) {
     let lastChatRoute = null
 
-    // Pages we treat as "not a chat window": all core routes, the flagship
-    // contributed page, plus every page a rendered nav row points at
-    // (contributed rows follow the "/" + id convention; the DOM is scanned at
-    // record time, so a page plugin installed later is picked up live).
+    // Pages we treat as "not a chat window": all core routes, plus every page
+    // a rendered nav row points at (contributed rows follow the "/" + id
+    // convention; the DOM is scanned at record time, so a page plugin
+    // installed later is picked up live).
     const knownPages = new Set(PAGE_PATHS)
 
     const refreshKnownPages = () => {
       for (const node of document.querySelectorAll('[data-tour^="sidebar-nav-"]')) {
-        const target = rowTargetPath(String(node.getAttribute('data-tour') || '').replace(/^sidebar-nav-/, ''))
+        const target = rowTargetPath(tourRowId(node))
 
         if (target) {
           knownPages.add(target)
@@ -160,7 +236,11 @@ export default {
         return
       }
 
-      const target = rowTargetPath(navRowId(button))
+      let target = rowTargetPath(navRowId(button))
+
+      if (!target && isKanbanPill(button)) {
+        target = '/kanban'
+      }
 
       if (!target) {
         return
