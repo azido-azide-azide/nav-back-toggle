@@ -6,13 +6,11 @@
  * Scheduled jobs, Settings, and contributed page rows) always navigates TO
  * its page; a re-click while that page is open just re-reveals it (route
  * unchanged, nothing happens). This plugin intercepts that click (capture
- * phase, before the React bubble handler) and:
- *
- *   - the row's page is the open page -> navigates back to the chat route you
- *     last had open (the "previous window"); with no recorded chat it lands
- *     on "/" (new chat), where the sessions sidebar is what you see,
- *   - any other row / anywhere else -> lets the core click through (opens the
- *     page as usual); clicks elsewhere record the chat route you are on.
+ * phase, before the React bubble handler) and navigates back to the chat you
+ * were on — the FOCUSED session tab when one exists (data-tree-tab=
+ * "session-tile:<id>" with aria-selected, which never touches the route),
+ * else the last chat route. Any other row click passes through stock (opens
+ * its page); clicks elsewhere record where you were.
  *
  * The "New session" row is deliberately untouched — it is an action, not a
  * page. The Kanban statusbar pill toggles the same way while the board is up.
@@ -181,12 +179,28 @@ function isKanbanPill(button) {
   )
 }
 
+// The FOCUSED session tab's route ('/session-tile:<id>' payload), if any tab
+// strip marks one active. Tab focus never touches the hash, so this is the
+// only DOM-visible signal of "the chat I was actually looking at".
+function focusedTileRoute() {
+  for (const tab of document.querySelectorAll('[data-tree-tab^="session-tile:"][aria-selected="true"]')) {
+    const id = String(tab.getAttribute('data-tree-tab') || '').replace(/^session-tile:/, '')
+
+    if (id) {
+      return '/' + encodeURIComponent(id)
+    }
+  }
+
+  return null
+}
+
 export default {
   id: 'nav-back-toggle',
   name: 'Nav Back Toggle',
-  description: 'Clicking an open page in the sidebar (Kanban, Capabilities, Messaging, Artifacts, Scheduled jobs, Settings) returns you to your last chat tab.',
+  description: 'Clicking an open page in the sidebar (Kanban, Capabilities, Messaging, Artifacts, Scheduled jobs, Settings) returns you to the chat tab you were on.',
   register(ctx) {
     let lastChatRoute = null
+    let lastFocusedTileRoute = null
 
     // Pages we treat as "not a chat window": all core routes, plus every page
     // a rendered nav row points at (contributed rows follow the "/" + id
@@ -214,14 +228,42 @@ export default {
       }
     }
 
-    // Cold start: adopt whatever route the app restored us onto.
+    // Read the tab strip AFTER the current event settles (deferred), so a
+    // just-clicked sidebar row / tab has activated its tile by the time we
+    // look at aria-selected.
+    const recordFocusedTile = () => {
+      const route = focusedTileRoute()
+
+      if (route) {
+        lastFocusedTileRoute = route
+      }
+    }
+
+    const deferTile = () => {
+      try {
+        queueMicrotask(recordFocusedTile)
+      } catch {
+        recordFocusedTile()
+      }
+    }
+
+    // Cold start: adopt the restored route and, if a tile is already focused,
+    // that tab.
     recordIfChat()
+    recordFocusedTile()
 
-    const onHash = () => recordIfChat()
+    const onHash = () => {
+      recordIfChat()
+      deferTile()
+    }
 
-    // Any bubble click records the route the app just landed on (covers core
-    // router updates that beat/skip the hashchange event).
-    const onClickTrack = () => recordIfChat()
+    // Any bubble click: record the route the app just landed on (covers core
+    // router updates that beat/skip the hashchange event) and re-read the
+    // focused tab after the click's DOM effects.
+    const onClickTrack = () => {
+      recordIfChat()
+      deferTile()
+    }
 
     // The decisive pass: capture-phase, so the sidebar row's React onClick
     // never runs when we decide to act. Registered AFTER the tracker.
@@ -255,7 +297,9 @@ export default {
       event.preventDefault()
       event.stopPropagation()
 
-      host.navigate(lastChatRoute || '/')
+      // Most recently focused wins: a focused session tab beats the (stale)
+      // primary route, which never moved while you worked in the tab.
+      host.navigate(lastFocusedTileRoute || lastChatRoute || '/')
     }
 
     window.addEventListener('hashchange', onHash)
