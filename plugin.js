@@ -355,6 +355,28 @@ export default {
       document.removeEventListener('click', onToggleClick, true)
     })
 
+    // Keep-warm: periodically touch the kanban board endpoint through the
+    // plugin REST door so the gateway-side kanban backend stays imported,
+    // the auth session stays fresh, and (on remote connections) the
+    // tailnet/HTTP session stays warm. Purely additive: every failure is
+    // swallowed — when the kanban plugin is disabled or the gateway is
+    // unreachable, this is a silent no-op and behavior is unchanged.
+    const warm = () => {
+      try {
+        const p = ctx.rest('/board')
+
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => {})
+        }
+      } catch {
+        // no kanban backend / no REST door: stay silent
+      }
+    }
+
+    warm()
+    const warmTimer = setInterval(warm, 60_000)
+    ctx.onDispose(() => clearInterval(warmTimer))
+
     host.notify({ kind: 'info', message: 'Sidebar pages now toggle back to your last chat.' })
   }
 }

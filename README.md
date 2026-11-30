@@ -49,9 +49,19 @@ armed. Uninstall: delete the folder (or Uninstall on the Plugins page).
 > Upgrade note: if you installed the earlier `kanban-back-toggle`, delete that
 > folder — it covers a strict subset of this plugin's behavior.
 
+## Keep-warm (v5)
+
+While enabled, the plugin pings the kanban backend's `/board` endpoint once a
+minute through the plugin REST door. That keeps the gateway-side kanban
+plugin imported, the auth session fresh, and (for remote connections) the
+HTTP/tailnet session warm, so the first board open of a session doesn't pay
+cold-start costs. It is purely additive: if the kanban plugin is disabled or
+the gateway is unreachable, every failure is swallowed and behavior is
+unchanged.
+
 ## Tested
 
-9 jsdom tests (focused-tab click-back with zero route navigation, tab-closed fallback, label-text fallback rows, no-loop guard, statusbar pill): each page row toggles back on its own page; rows for other
+10 jsdom tests (incl. keep-warm call, with the timer faked out in the harness): (focused-tab click-back with zero route navigation, tab-closed fallback, label-text fallback rows, no-loop guard, statusbar pill): each page row toggles back on its own page; rows for other
 pages and all off-page clicks pass through untouched; New session never
 intercepted; unknown contributed rows behave safely both when their page is
 open and closed; board→chat→board round trips; overlay routes (Settings,
