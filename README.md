@@ -63,7 +63,7 @@ unchanged.
 
 ## Tested
 
-10 jsdom tests (openSession-door restore with zero route nav, rejection/older-SDK fallbacks, keep-warm call; tab strip stripped mid-test to mirror the app hiding tabs while a page is open): (focused-tab click-back with zero route navigation, tab-closed fallback, label-text fallback rows, no-loop guard, statusbar pill): each page row toggles back on its own page; rows for other
+10 jsdom tests (incl. restore→re-click round trip with router-faithful navigation mocks) (openSession-door restore with zero route nav, rejection/older-SDK fallbacks, keep-warm call; tab strip stripped mid-test to mirror the app hiding tabs while a page is open): (focused-tab click-back with zero route navigation, tab-closed fallback, label-text fallback rows, no-loop guard, statusbar pill): each page row toggles back on its own page; rows for other
 pages and all off-page clicks pass through untouched; New session never
 intercepted; unknown contributed rows behave safely both when their page is
 open and closed; board→chat→board round trips; overlay routes (Settings,

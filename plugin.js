@@ -13,7 +13,10 @@
  * door: fronts the existing tile in place, never drops it); sessions with no
  * open tab fall back to a route navigation to the last chat route. NEVER
  * route-navigate to a tiled session id - core's resume path then closes the
- * redundant tile ("either main OR a tile"). Any other row click passes through stock (opens
+ * redundant tile ("either main OR a tile"). After an openSession restore the
+ * route is re-anchored to the remembered MAIN chat route (never a tile), so
+ * the hash truthfully says "chat" and the next row-click re-opens the page
+ * instead of toggling onto the chat that is already showing. Any other row click passes through stock (opens
  * its page); clicks elsewhere record where you were.
  *
  * The "New session" row is deliberately untouched — it is an action, not a
@@ -310,6 +313,8 @@ export default {
       // navigation to a tiled session id would make core drop that tile
       // ("a session is either main OR a tile"), which is exactly the
       // vanished-tab bug this replaces.
+      const chatRoute = lastChatRoute || '/'
+
       if (lastFocusedTileId && typeof host.openSession === 'function') {
         try {
           const p = host.openSession(lastFocusedTileId)
@@ -317,8 +322,17 @@ export default {
           if (p && typeof p.catch === 'function') {
             // Door failed (dead profile etc.): fall back to the remembered
             // chat route rather than the tile id (id-routing could drop a tile).
-            p.catch(() => host.navigate(lastChatRoute || '/'))
+            p.catch(() => host.navigate(chatRoute))
           }
+
+          // openSession fronts the tile WITHOUT touching the route - the hash
+          // would stay on the page and the next row-click would "toggle back"
+          // to the chat already showing (the dead-button bug). Re-anchor the
+          // route to the remembered MAIN chat route: main is never a tile
+          // (core's either/or invariant), so this cannot drop anything, and a
+          // chat route never re-fronts the workspace pane - the fronted tile
+          // stays visible.
+          host.navigate(chatRoute)
 
           return
         } catch {
@@ -326,7 +340,7 @@ export default {
         }
       }
 
-      host.navigate(lastChatRoute || '/')
+      host.navigate(chatRoute)
     }
 
     window.addEventListener('hashchange', onHash)
