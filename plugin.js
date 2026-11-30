@@ -1,38 +1,70 @@
 /**
- * kanban-back-toggle — make the sidebar "Kanban" row a toggle.
+ * nav-back-toggle — make the sidebar nav rows toggles.
  *
- * Core behavior: the row always navigates to /kanban; a re-click while the
- * board is open just re-reveals the page (route unchanged, nothing happens).
- * This plugin intercepts that click (capture phase, before the React bubble
- * handler) and:
+ * Core behavior: a nav row (Capabilities, Messaging, Artifacts, Scheduled
+ * jobs, and contributed page rows like Kanban) always navigates TO its page;
+ * a re-click while that page is open just re-reveals it (route unchanged,
+ * nothing happens). This plugin intercepts that click (capture phase, before
+ * the React bubble handler) and:
  *
- *   - on /kanban  -> navigates back to the last chat route you had open (the
- *                    previous window/tab),
- *   - elsewhere   -> lets the core click through (opens the board as usual);
- *                    any click elsewhere on the app records the chat route
- *                    you are on as "previous".
+ *   - the row's page is the open page -> navigates back to the chat route you
+ *     last had open (the "previous window"); with no recorded chat it lands
+ *     on "/" (new chat), where the sessions sidebar is what you see,
+ *   - any other row / anywhere else -> lets the core click through (opens the
+ *     page as usual); clicks elsewhere record the chat route you are on.
+ *
+ * The "New session" row is deliberately untouched — it is an action, not a
+ * page.
  *
  * The SDK has NO contribution hook for sidebar nav rows (SidebarNavContribution
  * is path-only; contribution areas are add-only), so this is a DOM
  * post-processing pass in the shared window realm — the same door the
- * clean-model-labels plugin uses. Guards: it only acts on a <button> that
- * contains a nav-row label node ([data-tour^="sidebar-nav-"]) whose text is
- * the Kanban label for your locale; if core changes label/DOM the handler
- * silently stops matching and the row reverts to stock behavior.
+ * clean-model-labels plugin uses. Guards: it only acts on a <button>
+ * containing a nav-row label node ([data-tour^="sidebar-nav-"]); the row's
+ * target page is the built-in route for known ids, else "/" + the row id
+ * (which is exactly how page plugins name their nav rows, e.g. kanban's
+ * "nav" row at /kanban). The toggle fires ONLY when that target equals the
+ * current page, so an unrecognized row/route convention degrades to stock
+ * behavior, never to a wrong navigation.
  *
  * Install: place this file at
- *   <app machine>/.hermes/desktop-plugins/kanban-back-toggle/plugin.js
- *   (Windows: %USERPROFILE%\.hermes\desktop-plugins\...)
+ *   <app machine>/.hermes/desktop-plugins/nav-back-toggle/plugin.js
+ *   (Windows: %USERPROFILE%\.hermes\desktop-plugins\nav-back-toggle\plugin.js)
  * The watcher hot-loads it; fallback is Ctrl+K -> "Reload desktop plugins".
  */
 
 import { host } from '@hermes/plugin-sdk'
 
-const BOARD_PATH = '/kanban'
+// Core sidebar nav rows with stable ids (src/app/chat/sidebar/index.tsx).
+const BUILTIN_ROUTES = {
+  capabilities: '/capabilities',
+  messaging: '/messaging',
+  artifacts: '/artifacts',
+  cron: '/cron',
+  agents: '/agents'
+}
 
-// Label(s) the Kanban nav row can carry, per locale (zh is the app's
-// simplified-Chinese bundle). An uncovered locale -> no match -> stock row.
-const LABELS = new Set(['kanban', 'かんばん', '看板'])
+// Contributed page rows that deviate from the "/" + id convention (observed
+// in-repo). Unknown conventions degrade to stock behavior, never a wrong nav.
+const CONTRIBUTED_ROUTES = {
+  nav: '/kanban' // the kanban plugin's row: { id: 'nav', path: '/kanban' }
+}
+
+// Every full-page/overlay route that is never "the previous chat window"
+// (src/app/routes.ts APP_ROUTES minus the chat routes).
+const PAGE_PATHS = new Set([
+  '/settings',
+  '/command-center',
+  '/session-import',
+  '/capabilities',
+  '/messaging',
+  '/webhooks',
+  '/artifacts',
+  '/cron',
+  '/profiles',
+  '/agents',
+  '/starmap'
+])
 
 // Mirror of core's routePathname (strip query/hash, leading slash) over the
 // hash router's location.
@@ -43,30 +75,65 @@ function currentPathname() {
   return path.startsWith('/') ? path : '/' + path
 }
 
-// The <button> if it is a sidebar nav row whose label reads "Kanban" (case
-// is normalized so case-shifted translations still match).
-function isKanbanNavRow(button) {
+// If the <button> is a sidebar nav row, its row id; else null.
+function navRowId(button) {
   const labelNode = button.querySelector('[data-tour^="sidebar-nav-"]')
 
   if (!labelNode) {
-    return false
+    return null
   }
 
-  return LABELS.has(String(labelNode.textContent || '').trim().toLowerCase())
+  return String(labelNode.getAttribute('data-tour') || '').replace(/^sidebar-nav-/, '') || null
+}
+
+// The page a nav row opens, or null when we do not know / it is an action
+// row. Contributed page rows follow the "/" + id convention (kanban plugin's
+// row id is literally "nav" at path "/kanban").
+function rowTargetPath(id) {
+  if (!id || id === 'new-session') {
+    return null
+  }
+
+  if (BUILTIN_ROUTES[id]) {
+    return BUILTIN_ROUTES[id]
+  }
+
+  if (CONTRIBUTED_ROUTES[id]) {
+    return CONTRIBUTED_ROUTES[id]
+  }
+
+  return '/' + id
 }
 
 export default {
-  id: 'kanban-back-toggle',
-  name: 'Kanban Back Toggle',
-  description: 'Clicking the sidebar Kanban row while the board is open returns you to the chat you were on.',
+  id: 'nav-back-toggle',
+  name: 'Nav Back Toggle',
+  description: 'Clicking an open page in the sidebar (Kanban, Capabilities, Messaging, Artifacts, Scheduled jobs) returns you to your last chat tab.',
   register(ctx) {
     let lastChatRoute = null
 
+    // Pages we treat as "not a chat window": all core routes, the flagship
+    // contributed page, plus every page a rendered nav row points at
+    // (contributed rows follow the "/" + id convention; the DOM is scanned at
+    // record time, so a page plugin installed later is picked up live).
+    const knownPages = new Set(PAGE_PATHS)
+
+    const refreshKnownPages = () => {
+      for (const node of document.querySelectorAll('[data-tour^="sidebar-nav-"]')) {
+        const target = rowTargetPath(String(node.getAttribute('data-tour') || '').replace(/^sidebar-nav-/, ''))
+
+        if (target) {
+          knownPages.add(target)
+        }
+      }
+    }
+
     const recordIfChat = () => {
+      refreshKnownPages()
+
       const path = currentPathname()
 
-      // The board and settings overlays are not "the previous window".
-      if (path !== BOARD_PATH && !path.startsWith('/settings')) {
+      if (!knownPages.has(path)) {
         lastChatRoute = path
       }
     }
@@ -81,8 +148,7 @@ export default {
     const onClickTrack = () => recordIfChat()
 
     // The decisive pass: capture-phase, so the sidebar row's React onClick
-    // never runs when we decide to act. Registered AFTER the tracker, so on
-    // the board the tracker records /kanban (harmless) before we branch.
+    // never runs when we decide to act. Registered AFTER the tracker.
     const onToggleClick = event => {
       if (!event || event.defaultPrevented || !event.target || !event.target.closest) {
         return
@@ -90,13 +156,19 @@ export default {
 
       const button = event.target.closest('button')
 
-      if (!button || !isKanbanNavRow(button)) {
+      if (!button) {
         return
       }
 
-      // Only act while the BOARD itself is the visible page; from anywhere
-      // else the row should just open the board (stock behavior).
-      if (currentPathname() !== BOARD_PATH) {
+      const target = rowTargetPath(navRowId(button))
+
+      if (!target) {
+        return
+      }
+
+      // Toggle only when this row's own page is the page on screen; from
+      // anywhere else the row should just open its page (stock behavior).
+      if (currentPathname() !== target) {
         return
       }
 
@@ -116,6 +188,6 @@ export default {
       document.removeEventListener('click', onToggleClick, true)
     })
 
-    host.notify({ kind: 'info', message: 'Kanban row now toggles back to your last chat.' })
+    host.notify({ kind: 'info', message: 'Sidebar pages now toggle back to your last chat.' })
   }
 }
