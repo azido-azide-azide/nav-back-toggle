@@ -16,7 +16,11 @@ plugin intercepts the click in the capture phase (before core's React
 handler). "The chat you were on" is resolved as the FOCUSED session tab
 (`[data-tree-tab^="session-tile:"][aria-selected="true"]` — tab focus never
 touches the route hash, which is why route-only tracking returned you to the
-wrong session), falling back to the last chat route. Rows are matched two ways: core's durable `data-tour="sidebar-nav-*"`
+wrong session). When that tab's pane is still mounted (the usual case) the
+plugin re-activates it by **clicking the tab itself** — core's own activateTab
+fronts the live pane with zero remount or rehydration, so the switch is as
+fast as doing it by hand. Only sessions with no open tab take a route
+navigation. Rows are matched two ways: core's durable `data-tour="sidebar-nav-*"`
 nav-row handles, falling back to the row's localized label text (en/de/fr/ja/zh)
 on builds without handles. A row's target page is resolved from a built-in
 route map plus the `/ + id` convention page plugins use (with the kanban
@@ -47,7 +51,7 @@ armed. Uninstall: delete the folder (or Uninstall on the Plugins page).
 
 ## Tested
 
-8 jsdom tests (incl. focused-tab-vs-route priority, label-text fallback rows, and the statusbar pill): each page row toggles back on its own page; rows for other
+9 jsdom tests (focused-tab click-back with zero route navigation, tab-closed fallback, label-text fallback rows, no-loop guard, statusbar pill): each page row toggles back on its own page; rows for other
 pages and all off-page clicks pass through untouched; New session never
 intercepted; unknown contributed rows behave safely both when their page is
 open and closed; board→chat→board round trips; overlay routes (Settings,

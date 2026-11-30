@@ -8,8 +8,10 @@
  * unchanged, nothing happens). This plugin intercepts that click (capture
  * phase, before the React bubble handler) and navigates back to the chat you
  * were on — the FOCUSED session tab when one exists (data-tree-tab=
- * "session-tile:<id>" with aria-selected, which never touches the route),
- * else the last chat route. Any other row click passes through stock (opens
+ * "session-tile:<id>" with aria-selected, which never touches the route).
+ * That case re-activates by CLICKING the still-mounted tab (instant, no
+ * remount); only sessions with no open tab take a route navigation to the
+ * last chat route. Any other row click passes through stock (opens
  * its page); clicks elsewhere record where you were.
  *
  * The "New session" row is deliberately untouched — it is an action, not a
@@ -179,19 +181,44 @@ function isKanbanPill(button) {
   )
 }
 
-// The FOCUSED session tab's route ('/session-tile:<id>' payload), if any tab
-// strip marks one active. Tab focus never touches the hash, so this is the
-// only DOM-visible signal of "the chat I was actually looking at".
-function focusedTileRoute() {
+// The FOCUSED session tab's stored id, if any tab strip marks one active.
+// Tab focus never touches the hash, so this is the only DOM-visible signal of
+// "the chat I was actually looking at".
+function focusedTileId() {
   for (const tab of document.querySelectorAll('[data-tree-tab^="session-tile:"][aria-selected="true"]')) {
     const id = String(tab.getAttribute('data-tree-tab') || '').replace(/^session-tile:/, '')
 
     if (id) {
-      return '/' + encodeURIComponent(id)
+      return id
     }
   }
 
   return null
+}
+
+// The tab element hosting a stored session (activated or not), or null.
+function tileTabElement(storedId) {
+  for (const tab of document.querySelectorAll('[data-tree-tab^="session-tile:"]')) {
+    if (String(tab.getAttribute('data-tree-tab') || '').replace(/^session-tile:/, '') === storedId) {
+      return tab
+    }
+  }
+
+  return null
+}
+
+// Faithful mouse gesture (pointer+mouse, bubbling, main button) so core's own
+// handlers (activateTab: front the mounted pane - no remount, no route load)
+// run exactly as on a real click.
+function clickElement(el) {
+  const Base = typeof window.PointerEvent === 'function' ? window.PointerEvent : window.MouseEvent
+  const opts = { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 1 }
+
+  el.dispatchEvent(new Base('pointerdown', { ...opts, pointerId: 1, pointerType: 'mouse', isPrimary: true }))
+  el.dispatchEvent(new window.MouseEvent('mousedown', opts))
+  el.dispatchEvent(new Base('pointerup', { ...opts, pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 0 }))
+  el.dispatchEvent(new window.MouseEvent('mouseup', { ...opts, buttons: 0 }))
+  el.dispatchEvent(new window.MouseEvent('click', opts))
 }
 
 export default {
@@ -200,7 +227,7 @@ export default {
   description: 'Clicking an open page in the sidebar (Kanban, Capabilities, Messaging, Artifacts, Scheduled jobs, Settings) returns you to the chat tab you were on.',
   register(ctx) {
     let lastChatRoute = null
-    let lastFocusedTileRoute = null
+    let lastFocusedTileId = null
 
     // Pages we treat as "not a chat window": all core routes, plus every page
     // a rendered nav row points at (contributed rows follow the "/" + id
@@ -232,10 +259,10 @@ export default {
     // just-clicked sidebar row / tab has activated its tile by the time we
     // look at aria-selected.
     const recordFocusedTile = () => {
-      const route = focusedTileRoute()
+      const id = focusedTileId()
 
-      if (route) {
-        lastFocusedTileRoute = route
+      if (id) {
+        lastFocusedTileId = id
       }
     }
 
@@ -297,9 +324,25 @@ export default {
       event.preventDefault()
       event.stopPropagation()
 
-      // Most recently focused wins: a focused session tab beats the (stale)
-      // primary route, which never moved while you worked in the tab.
-      host.navigate(lastFocusedTileRoute || lastChatRoute || '/')
+      // Most recently focused tab wins. If its pane is still mounted (the
+      // usual case), click its tab instead of navigating: core fronts the
+      // live pane with zero remount / rehydration - the same fast gesture a
+      // manual tab click is. Only a session with no open tab takes the route.
+      if (lastFocusedTileId) {
+        const tab = tileTabElement(lastFocusedTileId)
+
+        if (tab) {
+          clickElement(tab)
+
+          return
+        }
+
+        host.navigate('/' + encodeURIComponent(lastFocusedTileId))
+
+        return
+      }
+
+      host.navigate(lastChatRoute || '/')
     }
 
     window.addEventListener('hashchange', onHash)
