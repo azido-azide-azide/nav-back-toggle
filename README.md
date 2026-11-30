@@ -63,10 +63,24 @@ unchanged.
 
 ## Tested
 
-9 jsdom tests (openSession-door restore with zero route nav, rejection/older-SDK fallbacks, keep-warm call; tab strip stripped mid-test to mirror the app hiding tabs while a page is open): (focused-tab click-back with zero route navigation, tab-closed fallback, label-text fallback rows, no-loop guard, statusbar pill): each page row toggles back on its own page; rows for other
+10 jsdom tests (openSession-door restore with zero route nav, rejection/older-SDK fallbacks, keep-warm call; tab strip stripped mid-test to mirror the app hiding tabs while a page is open): (focused-tab click-back with zero route navigation, tab-closed fallback, label-text fallback rows, no-loop guard, statusbar pill): each page row toggles back on its own page; rows for other
 pages and all off-page clicks pass through untouched; New session never
 intercepted; unknown contributed rows behave safely both when their page is
 open and closed; board→chat→board round trips; overlay routes (Settings,
 Command Center) never overwrite the remembered chat; and a static guard checks
 every `import { … } from '@hermes/plugin-sdk'` name against the SDK barrel's
 real runtime exports.
+
+## rig-backend/ (NOT installed by Install from Git)
+
+`rig-backend/` is provenance for the **gateway-side** half that must be placed
+by hand on the rig that serves the dashboard:
+
+    <hermes home>/plugins/nav-back-toggle/dashboard/{manifest.json,plugin_api.py}
+
+plus adding `nav-back-toggle` to `plugins.enabled` in the config that the
+dashboard process launches with (and the requesting profile's config, per
+plugin-APi scoping). On the dashboard host this keeps the skills-catalog cache
+warm for the active profile; the desktop plugin's first `/ping` hot-mounts it
+into a running dashboard (no restart). If the folder is absent, the desktop
+plugin is inert as before — the keep-warm ping just 404s silently.

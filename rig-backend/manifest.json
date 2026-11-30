@@ -1,0 +1,5 @@
+{
+  "name": "nav-back-toggle",
+  "api": "plugin_api.py",
+  "description": "Rig-side keep-warm backend for the nav-back-toggle desktop plugin: keeps the dashboard process's skills catalog cache hot for the active profile so Capabilities opens pay ~3ms instead of a ~0.7s cold rebuild."
+}

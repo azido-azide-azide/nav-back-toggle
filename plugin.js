@@ -339,21 +339,31 @@ export default {
       document.removeEventListener('click', onToggleClick, true)
     })
 
-    // Keep-warm: periodically touch the kanban board endpoint through the
-    // plugin REST door so the gateway-side kanban backend stays imported,
-    // the auth session stays fresh, and (on remote connections) the
-    // tailnet/HTTP session stays warm. Purely additive: every failure is
-    // swallowed — when the kanban plugin is disabled or the gateway is
-    // unreachable, this is a silent no-op and behavior is unchanged.
+    // Keep-warm: ping this plugin's OWN rig-side backend (/api/plugins/
+    // nav-back-toggle/ping), carrying the active profile so the gateway-side
+    // thread warms exactly the skills cache the Capabilities page will read.
+    // First ping after the backend is installed also TRIGGERS its hot-mount
+    // (no dashboard restart needed); the backend then self-sustains every
+    // ~22s. Purely additive: 404/401/offline are swallowed and behavior is
+    // unchanged. (v5's '/board' warm was a silent no-op: ctx.rest is scoped
+    // to this plugin's own namespace, not kanban's.)
     const warm = () => {
       try {
-        const p = ctx.rest('/board')
+        let profile = ''
+
+        try {
+          profile = String(host.state.profile.get() || '')
+        } catch {
+          /* no profile atom: warm the launch scope */
+        }
+
+        const p = ctx.rest('/ping' + (profile ? '?profile=' + encodeURIComponent(profile) : ''))
 
         if (p && typeof p.catch === 'function') {
           p.catch(() => {})
         }
       } catch {
-        // no kanban backend / no REST door: stay silent
+        // no REST door / no backend half: stay silent
       }
     }
 
