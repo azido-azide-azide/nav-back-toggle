@@ -211,6 +211,15 @@ export default {
     let lastChatRoute = null
     let lastFocusedTileId = null
 
+    // "A page pane is the thing on screen." Derived ONLY from transitions we
+    // can trust: hashchanges, our own pass-through opens, and our own
+    // restores - never re-derived from the (possibly stale) hash on click:
+    // the hash can stay on the page route after a restore when the router
+    // swallows a same-ish navigate, which is what made the row a dead button
+    // in v8. If the flag ever goes stale-true, the worst case is a normal
+    // core re-open (navigateToWorkspacePage reveals imperatively).
+    let pageFronted = false
+
     // Pages we treat as "not a chat window": all core routes, plus every page
     // a rendered nav row points at (contributed rows follow the "/" + id
     // convention; the DOM is scanned at record time, so a page plugin
@@ -259,16 +268,19 @@ export default {
     // Cold start: adopt the restored route and, if a tile is already focused,
     // that tab.
     recordIfChat()
+    pageFronted = knownPages.has(currentPathname())
     recordFocusedTile()
 
     const onHash = () => {
       recordIfChat()
+      pageFronted = knownPages.has(currentPathname())
       deferTile()
     }
 
-    // Any bubble click: record the route the app just landed on (covers core
-    // router updates that beat/skip the hashchange event) and re-read the
-    // focused tab after the click's DOM effects.
+    // Any bubble click: record the route the app just landed on and re-read
+    // the focused tab after the click's DOM effects. Deliberately does NOT
+    // re-derive pageFronted from the hash - the hash is exactly the signal
+    // that can be stale after a door restore.
     const onClickTrack = () => {
       recordIfChat()
       deferTile()
@@ -297,14 +309,23 @@ export default {
         return
       }
 
-      // Toggle only when this row's own page is the page on screen; from
-      // anywhere else the row should just open its page (stock behavior).
+      // Toggle only when BOTH the hash says this page AND we positively know
+      // a page is fronted. From anywhere else the row just opens its page
+      // (stock behavior) - including the stale-hash case, where the pass-
+      // through lets core's imperative reveal bring the board back.
       if (currentPathname() !== target) {
+        pageFronted = true  // this click is about to front the page
         return
+      }
+
+      if (!pageFronted) {
+        pageFronted = true
+        return  // stale hash on this very target: let core re-open/re-reveal
       }
 
       event.preventDefault()
       event.stopPropagation()
+      pageFronted = false
 
       // Most recently focused session tab wins, restored through core's OWN
       // open door (host.openSession = the sidebar-row path): if the session
@@ -315,6 +336,32 @@ export default {
       // vanished-tab bug this replaces.
       const chatRoute = lastChatRoute || '/'
 
+      // openSession fronts the tile WITHOUT touching the route - the hash
+      // would stay on the page. Re-anchor the route to the remembered MAIN
+      // chat route (main is never a tile, core's either/or invariant, so it
+      // cannot drop anything; a chat route never re-fronts the workspace
+      // pane, so the fronted tile stays visible) - and FORCE the hash if the
+      // router swallowed the navigate, so the hash is never the reason a
+      // later click misjudges what is on screen.
+      const anchor = () => {
+        host.navigate(chatRoute)
+
+        try {
+          setTimeout(() => {
+            try {
+              if (currentPathname() === target) {
+                window.location.hash = `#${chatRoute}`
+              }
+            } catch {
+              /* detached window: nothing to anchor */
+            }
+          }, 0)
+        } catch {
+          /* no timers (odd host): accept the possibly stale hash; the
+             pageFronted flag still routes re-opens correctly */
+        }
+      }
+
       if (lastFocusedTileId && typeof host.openSession === 'function') {
         try {
           const p = host.openSession(lastFocusedTileId)
@@ -322,17 +369,10 @@ export default {
           if (p && typeof p.catch === 'function') {
             // Door failed (dead profile etc.): fall back to the remembered
             // chat route rather than the tile id (id-routing could drop a tile).
-            p.catch(() => host.navigate(chatRoute))
+            p.catch(anchor)
           }
 
-          // openSession fronts the tile WITHOUT touching the route - the hash
-          // would stay on the page and the next row-click would "toggle back"
-          // to the chat already showing (the dead-button bug). Re-anchor the
-          // route to the remembered MAIN chat route: main is never a tile
-          // (core's either/or invariant), so this cannot drop anything, and a
-          // chat route never re-fronts the workspace pane - the fronted tile
-          // stays visible.
-          host.navigate(chatRoute)
+          anchor()
 
           return
         } catch {
@@ -340,7 +380,7 @@ export default {
         }
       }
 
-      host.navigate(chatRoute)
+      anchor()
     }
 
     window.addEventListener('hashchange', onHash)
@@ -371,7 +411,18 @@ export default {
           /* no profile atom: warm the launch scope */
         }
 
-        const p = ctx.rest('/ping' + (profile ? '?profile=' + encodeURIComponent(profile) : ''))
+        // gen/h probe params: the rig-side backend logs (gen, route) on
+        // change, which tells the rig which plugin build is installed and
+        // what route the user's UI was on when the ping fired.
+        const qs = ['gen=v10']
+
+        if (profile) {
+          qs.push(`profile=${encodeURIComponent(profile)}`)
+        }
+
+        qs.push(`h=${encodeURIComponent(currentPathname() || '')}`)
+
+        const p = ctx.rest(`/ping?${qs.join('&')}`)
 
         if (p && typeof p.catch === 'function') {
           p.catch(() => {})
@@ -385,6 +436,6 @@ export default {
     const warmTimer = setInterval(warm, 60_000)
     ctx.onDispose(() => clearInterval(warmTimer))
 
-    host.notify({ kind: 'info', message: 'Sidebar pages now toggle back to your last chat.' })
+    host.notify({ kind: 'info', message: 'Sidebar pages toggle back to your last chat (v10).' })
   }
 }

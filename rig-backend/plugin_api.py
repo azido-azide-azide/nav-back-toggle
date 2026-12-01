@@ -127,7 +127,19 @@ def _ensure_thread() -> None:
 @router.get("/ping")
 async def ping(request: Request):
     """Liveness + control: records ?profile= as the warm target and ensures
-    the thread is running (this route's import is the mount moment)."""
+    the thread is running (this route's import is the mount moment).
+
+    Desktop clients also carry ?gen=<build>&h=<current route>: logged once
+    per CHANGE so the rig can tell which plugin build the user actually runs
+    and what their UI was showing, without log spam."""
+    gen = request.query_params.get("gen")
+    seen = (gen, request.query_params.get("h"))
+    with _lock:
+        fresh = seen != _state.get("last_seen_client")
+        if fresh:
+            _state["last_seen_client"] = seen
+    if fresh:
+        _log.info("warm-ping from gen=%s route=%s", gen, seen[1])
     profile = request.query_params.get("profile")
     if profile:
         cleaned = profile.strip()
@@ -146,3 +158,8 @@ async def ping(request: Request):
             "uptime_s": round(time.time() - _state["started_at"]),
         }
     return snapshot
+
+
+# Thread starts at MOUNT too (boot sweep), not only on first ping: a restart
+# alone keeps the Capabilities cache warm even before the desktop reconnects.
+_ensure_thread()
